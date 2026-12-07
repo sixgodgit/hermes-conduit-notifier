@@ -3,6 +3,7 @@ import contextvars
 from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
+from uuid import uuid4
 
 import pytest
 
@@ -46,6 +47,54 @@ def test_legacy_requests_do_not_opt_into_the_new_method(hermes):
     assert api.memory.run_memory_recall("tea") == {"available": True, "results": "legacy"}
     assert provider.prefetched == [("tea", api.memory.MEMORY_SESSION_ID)]
     assert not provider.voice_calls
+
+
+def test_scoped_calls_forward_revisions_without_mixing_sessions(client, hermes):
+    class ScopedProvider(BoundedProvider):
+        def voice_recall_turn(self, query, *, session_id, turn_revision, max_utf8_bytes, timeout_seconds):
+            self.voice_calls.append((query, session_id, turn_revision))
+            assert 0 < timeout_seconds <= .75 and max_utf8_bytes == 4000
+            return self.result
+
+    provider = configured(hermes, ScopedProvider())
+    first, second = uuid4(), uuid4()
+    for query, call_id, revision in [("Where are my keys?", first, 1), ("Where?", second, 1), ("Are they there?", first, 3)]:
+        response = client.post(f"{BASE}/memory/recall", json={"query": query, "voice_turn": {
+            "call_id": str(call_id).upper(), "revision": revision,
+        }})
+        assert response.status_code == 200 and response.json()["results"] == provider.result
+    assert provider.voice_calls == [
+        ("Where are my keys?", f"conduit-voice:{first}", 1),
+        ("Where?", f"conduit-voice:{second}", 1),
+        ("Are they there?", f"conduit-voice:{first}", 3),
+    ]
+    assert not provider.prefetched and not provider.synced
+
+
+@pytest.mark.parametrize("bounded", [False, True])
+def test_scoped_requests_keep_legacy_provider_signatures(client, hermes, bounded):
+    provider = configured(hermes, BoundedProvider() if bounded else FakeProvider(recall="evidence"))
+    call_id = uuid4()
+    response = client.post(f"{BASE}/memory/recall", json={"query": "tea", "voice_turn": {
+        "call_id": str(call_id), "revision": 1,
+    }})
+    assert response.status_code == 200 and response.json()["available"] is True
+    if bounded:
+        assert provider.voice_calls[0][:2] == ("tea", f"conduit-voice:{call_id}")
+    else:
+        assert provider.prefetched == [("tea", f"conduit-voice:{call_id}")]
+
+
+@pytest.mark.parametrize("scope", [
+    None, [], {}, {"call_id": "../../other-profile", "revision": 1},
+    {"call_id": str(uuid4()), "revision": True}, {"call_id": str(uuid4()), "revision": 0},
+    {"call_id": str(uuid4()), "revision": 1 << 53}, {"call_id": str(uuid4())},
+])
+def test_invalid_voice_turn_is_rejected_before_provider_access(client, hermes, scope):
+    provider = configured(hermes, BoundedProvider())
+    response = client.post(f"{BASE}/memory/recall", json={"query": "q", "voice_turn": scope})
+    assert response.status_code == 400 and response.headers["cache-control"] == "no-store"
+    assert not provider.initialized and not provider.voice_calls and not hermes.loads
 
 
 @pytest.mark.parametrize("options,cap,seconds", [

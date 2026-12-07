@@ -874,7 +874,7 @@ A client may opt into a short, whole-result read on the same recall route:
 `max_utf8_bytes` is an integer from 1 to 4,000; `timeout_ms` is an integer
 from 100 to 1,000. Booleans, nulls and numeric strings are not accepted.
 Supplying either option enables this bounded mode; an omitted byte limit is
-4,000 and an omitted timeout is 750 ms. Requests with neither option keep
+4,000 and an omitted timeout is 750 ms. Requests without bounded options keep
 the existing 4,000-character, 10-second recall contract.
 
 A provider may implement the optional synchronous
@@ -889,6 +889,15 @@ an empty or whitespace-only one has reason `"empty"`, whatever the budget. A
 request whose deadline lapsed before it started is a 504 and uses no quota. The byte limit includes the result's
 formatting. A client must leave space for any framing it adds itself—for
 example, GPT-Live's 500-byte append limit applies to the whole appended text.
+
+Phone GPT-Live can add `voice_turn` with `call_id` (a random version 4 UUID)
+and `revision` (a positive JSON-safe integer). This also enables bounded mode.
+The provider receives a `conduit-voice:<uuid>` session within the authorized
+profile. Providers that implement the optional synchronous
+`voice_recall_turn(query, *, session_id, turn_revision, max_utf8_bytes, timeout_seconds)`
+also receive the revision. Other providers use their existing bounded method
+or `prefetch()` with the same scoped session. Clients that omit `voice_turn`
+continue using `conduit-voice`.
 
 The short deadline starts before the executor/profile queue and includes
 provider initialization and waiting for its call lock. A timeout returns 504
