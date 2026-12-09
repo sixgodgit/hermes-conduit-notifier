@@ -61,6 +61,7 @@ from . import pulse_ahead as ahead
 from . import pulse_brief as brief
 from . import pulse_candidates as candidates
 from . import pulse_claims as claims
+from . import pulse_daily as daily
 from . import pulse_followup as followup
 from . import pulse_hermes as hermes
 from . import pulse_host as host
@@ -790,6 +791,8 @@ def tick(now: Optional[float] = None) -> None:
         return
     # The loop's heartbeat: `pulse status` warns when nothing runs the loop.
     pulse_store.set("last_tick_at", now)
+    # The fixed daily cards (Nyx's dream, unread coverage), no model picks.
+    daily.publish(home, pulse_store, report_zone(pulse_store, home, now), now)
     # The ledger records while Pulse is on: Hermes's claims are judged from then.
     claims.start(pulse_store, now)
     _turn_cards(pulse_store, home, changed, now)

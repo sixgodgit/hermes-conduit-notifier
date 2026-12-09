@@ -33,7 +33,9 @@ from . import pulse_evidence as evidence
 from . import pulse_hermes as hermes
 from . import pulse_learning as learning
 from . import pulse_ledger as ledger
+from . import pulse_mail as mail
 from . import pulse_memory
+from . import pulse_nyx as nyx
 from . import pulse_quiet as quiet
 from . import pulse_store as store
 
@@ -1054,8 +1056,9 @@ def gather(home: Path, pulse_store: store.PulseStore, *, home_chat_id: str, now:
         done_text, done = done_section(done_items(pulse_store, since) if memory_on else [], zone)
         after_done = after_done_section(home, list(done.values()), zone, others) if done else ""
         ended_text, ended = ended_section(pulse_store, ended_events(home, since, now), zone, now)
-    sections = [header, ratings_section(pulse_store) if ratings else "", listed, later, done_text, after_done,
-                ended_text, extra, phone,
+    sections = [header, mail.section(home, zone, now), ratings_section(pulse_store) if ratings else "",
+                listed, later, done_text, after_done,
+                ended_text, extra, phone, nyx.section(home, zone, now),
                 inbox_context(home, since),
                 evidence.background(home, zone),
                 cron_jobs(home, others, keys=jobs, health=jobs_health if keyed else None), failed_calls(pulse_store, since, zone), memory_files(home, others)]
