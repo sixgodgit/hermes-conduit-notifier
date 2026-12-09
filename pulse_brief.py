@@ -22,6 +22,8 @@ from typing import Any, Callable, Collection, Optional
 from . import pulse_candidates as candidates
 from . import pulse_learning as learning
 from . import pulse_ledger as ledger
+from . import pulse_mail as mail
+from . import pulse_nyx as nyx
 from . import pulse_picks as picks
 from . import pulse_places as places
 from . import pulse_report as report
@@ -146,7 +148,8 @@ def context(home: Path, pulse_store: store.PulseStore, cards: list[dict], *, hom
                else _nothing(memory, _logs(home), start, on_cards=on_cards,
                              related=bool(related)))
     sections = [f"## Now\n{datetime.fromtimestamp(now, zone).strftime('%A %d %B %Y, %H:%M')}", nothing,
-                phone, listed, later, logged, related, held]
+                phone, mail.section(home, zone, now), nyx.section(home, zone, now),
+                listed, later, logged, related, held]
     return "\n\n".join(section for section in sections if section)
 
 
