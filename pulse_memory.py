@@ -106,6 +106,12 @@ MAX_OPEN = 500
 REMINDED_KEEP_S = 14 * 86400.0
 # An item whose due date passed this long ago, with nothing since, expires.
 EXPIRE_S = 7 * 86400.0
+# An intention said once, with no date, nothing checking it and no word of it
+# since, is no longer something still outstanding: left open it comes back in
+# every brief for good, as the user saw them do (2026-12-10). It stays in
+# memory (Nyx), just not in Pulse's open list.
+UNDATED_EXPIRE_S = 30 * 86400.0
+UNDATED_EXPIRE_KINDS = ("intention",)
 # Past any real date (year 5138): a stored time beyond it is corrupt, and datetime can't show it.
 MAX_EPOCH = 1e11
 # Pulse's own hand-offs: Do it leaves a card's reminder in a chat's composer
@@ -875,6 +881,14 @@ def forget_subagent_items(pulse_store: store.PulseStore, sources: Sequence[tuple
     return closed
 
 
+def expire(pulse_store: store.PulseStore, now: float) -> None:
+    """Closes what nothing else would: an item whose date passed a week ago
+    with nothing since, and an undated intention nothing has mentioned in a
+    month and nothing checks (``UNDATED_EXPIRE_KINDS``)."""
+    pulse_store.expire_items(due_before=now - EXPIRE_S, now=now)
+    pulse_store.expire_undated(kinds=UNDATED_EXPIRE_KINDS, before=now - UNDATED_EXPIRE_S, now=now)
+
+
 def run(pulse_store: store.PulseStore, sources: Sequence[tuple[str, Path, str]], llm: Llm, *, zone: tzinfo,
         now: float, still_leader: Callable[[], bool] = lambda: True, budget: float = float("inf"),
         reads: str = "all", left_out: Sequence[str] = (),
@@ -894,7 +908,7 @@ def run(pulse_store: store.PulseStore, sources: Sequence[tuple[str, Path, str]],
     for key in ("chunks", "items", "tokens", "failed", "skipped"):
         done.setdefault(key, 0)
     calls = 0
-    pulse_store.expire_items(due_before=now - EXPIRE_S, now=now)
+    expire(pulse_store, now)
     forget_subagent_items(pulse_store, sources)
     pulse_store.prune_claims(now - pulse_claims.KEEP_S)
     handoffs = handoff_texts(pulse_store)

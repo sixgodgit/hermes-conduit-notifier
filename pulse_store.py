@@ -638,7 +638,10 @@ _ADDED_COLUMNS = (("calendar_seen", "title", "TEXT NOT NULL DEFAULT ''"), ("card
                   ("card_acts", "new_chat", "INTEGER NOT NULL DEFAULT 0"),
                   # Something the user asked Pulse to bring up (pulse_asks): where they
                   # asked, "chat" or "screen"; "" for what memory found.
-                  ("items", "asked", "TEXT NOT NULL DEFAULT ''"))
+                  ("items", "asked", "TEXT NOT NULL DEFAULT ''"),
+                  # When a brief last brought the item up, so the next ones pass it
+                  # by and the same lines aren't told again every morning (pulse_brief).
+                  ("items", "briefed_at", "REAL"))
 # What report cards said for Why? before a candidate's reason did (an item's card,
 # never shown; a whole report's card), and the setting that says a store has
 # cleared them.
@@ -1478,6 +1481,30 @@ class PulseStore:
                 "UPDATE items SET status='expired', closed_by='expiry', closed_at=? WHERE status='open' "
                 "AND superseded_at IS NULL AND due_at IS NOT NULL AND due_at < ? AND mentioned_at < ?",
                 (now, due_before, due_before)).rowcount
+
+    def expire_undated(self, *, kinds: Sequence[str], before: float, now: float) -> int:
+        """Open items of ``kinds`` with no date at all, not mentioned since
+        ``before`` and with no follow-up check of their own: nothing would
+        ever close those, so a brief or a screen would keep bringing them up
+        for good (an intention said once, months ago)."""
+        with _lock, self._connect() as conn:
+            return conn.execute(
+                "UPDATE items SET status='expired', closed_by='expiry: undated, nothing since', closed_at=? "
+                f"WHERE status='open' AND superseded_at IS NULL AND due_at IS NULL AND mentioned_at < ? "
+                f"AND kind IN ({','.join('?' * len(kinds))}) "
+                "AND id NOT IN (SELECT item_id FROM followups)",
+                (now, before, *kinds)).rowcount
+
+    def stamp_briefed(self, item_ids: Sequence[int], now: float) -> None:
+        """Notes that a brief brought these items up, so the next one passes
+        them by for a while instead of saying the same lines again."""
+        ids = [int(item_id) for item_id in item_ids
+               if isinstance(item_id, int) and not isinstance(item_id, bool)]
+        if not ids:
+            return
+        with _lock, self._connect() as conn:
+            conn.execute(f"UPDATE items SET briefed_at=? WHERE id IN ({','.join('?' * len(ids))})",
+                         (now, *ids))
 
     def close_item(self, item_id: int, *, status: str, closed_by: str) -> bool:
         with _lock, self._connect() as conn:

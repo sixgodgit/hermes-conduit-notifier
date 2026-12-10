@@ -1375,7 +1375,9 @@ def _maybe_brief(pulse_store: store.PulseStore, home: Path, now: float) -> bool:
     listed: list[int] = []
     context = brief.context(home, pulse_store, cards, home_chat_id=chat.chat_id, now=now, zone=zone,
                             listed_out=listed)
-    pulse_store.set(brief.PENDING, {"item_id": item_id, "ids": [card["id"] for card in cards]})
+    # What it brought up, for the stamp a delivered brief leaves on them.
+    pulse_store.set(brief.PENDING, {"item_id": item_id, "ids": [card["id"] for card in cards],
+                                    "items": listed})
     pulse_store.set(brief.ITEMS, {"item_id": item_id, "ids": listed})
     delivery.submit(pulse_store, _sender(pulse_store), kind=BRIEF,
                     chat_id=chat.chat_id, text=brief.text_for(context, report.note(pulse_store)), item_id=item_id,
@@ -1566,7 +1568,7 @@ def _memory_run(home: Path, home_chat_id: str, now: float, stopped: threading.Ev
                 now = max(now, time.time())
                 # Memory expires week-old items as it reads; on a day it
                 # doesn't, they still mustn't be reminded of.
-                pulse_store.expire_items(due_before=now - memory.EXPIRE_S, now=now)
+                memory.expire(pulse_store, now)
                 followup.schedule(pulse_store, now)
                 followup.check_all_now(pulse_store, now)
                 followup.check_watches_now(pulse_store, now)

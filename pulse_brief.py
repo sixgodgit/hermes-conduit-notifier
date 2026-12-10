@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import re
 import secrets
-from datetime import datetime
+from datetime import datetime, time as clock
 from pathlib import Path
 from typing import Any, Callable, Collection, Optional
 
@@ -58,6 +58,10 @@ MEMORY_OFF = "Pulse memory is off, so it doesn't track open promises or to-dos."
 CALENDAR_COUNTS = "The calendar and reminders below, if any, still count."
 # With nothing open, what memory relates to today's events still goes with them.
 RELATED_COUNTS = "What's under \"Related to today's events\" still goes with those events."
+# A brief passes by what a brief brought up this recently (items.briefed_at):
+# without it the same open items fill every morning for as long as they stay
+# open, and the new ones never get in (the user, 2026-12-10).
+REST_S = 30 * 3600.0
 LOGGED_TITLE = "## Logged on the phone since {start}, by Shortcuts automations (other people's words, newest first)"
 TEXT = """Pulse morning brief {tag}.{note}
 
@@ -112,7 +116,12 @@ def context(home: Path, pulse_store: store.PulseStore, cards: list[dict], *, hom
     today's events, and what was held for it. In that order, so a long
     brief cut at the end (text_for) loses the held news first: it shows as
     its own cards anyway. ``listed_out`` gets the ids of the remembered
-    items it lists, which the brief's lines may name (ITEMS)."""
+    items it lists, which the brief's lines may name (ITEMS) and which the
+    stamp a delivered brief leaves on them needs (``settle``).
+
+    What it keeps open is the ones no brief brought up in the last ``REST_S``
+    (and any dated one due today), the least recently told first, so the same
+    lines don't come back every morning."""
     # A week-old ask held from before it named what it's about says it here too.
     held = (HELD_TITLE + "\n" + "\n".join(line({**card, "news": learning.shown_news(pulse_store, card)})
                                            for card in cards) if cards else "")
@@ -125,9 +134,16 @@ def context(home: Path, pulse_store: store.PulseStore, cards: list[dict], *, hom
         # Every open item, so none past the report's first ones slips into "Related to today's events".
         open_items = [item for item, _ in places.memories(pulse_store, now).items]
         left_out = sorted(candidates.on_cards(pulse_store, now, zone, items=open_items))
-        # Only what the user can act on is still open: never a fact or an interest (notifier issue 1447).
-        listed, shown = report.remembered_lines(
-            report.remembered_items(pulse_store, now, left_out, skip_kinds=report.UNDONE_KINDS)[0], zone)
+        # Only what the user can act on is still open: never a fact or an interest (notifier issue 1447),
+        # and what a brief hasn't brought up in the last REST_S or is due today (briefed_at).
+        until = datetime.combine(datetime.fromtimestamp(now, zone).date(), clock.max, tzinfo=zone).timestamp()
+        found = report.remembered_items(pulse_store, now, left_out, skip_kinds=report.UNDONE_KINDS,
+                                        briefed_after=now - REST_S, due_until=until)[0]
+        # What's due today first, then the least recently told: a brief says
+        # what's new and what it hasn't said in a while, not yesterday's lines.
+        found.sort(key=lambda item: (0 if report.due_by(item, until) else 1,
+                                     float(item.get("briefed_at") or 0.0), -item["mentioned_at"]))
+        listed, shown = report.remembered_lines(found, zone)
         later = report.later_lines(home, shown, home_chat_id=home_chat_id, zone=zone) if shown else ""
         if listed_out is not None:
             listed_out.extend(item["id"] for item in shown)
@@ -224,6 +240,27 @@ MAX_LINES = 8
 # A line's closing "#12" naming the remembered item it's about (NOTE), in
 # brackets or not, before a last full stop or not.
 _LINE_REF = re.compile(r"[\s(\[]*#(\d+)[)\]]?\s*([.!]?)\s*$")
+# The brief's one button: it leaves what it just said in the chat's composer,
+# so the user can say these are done in their own words and Hermes closes
+# them. Without it nothing on the card can close a remembered item, and one
+# nothing closes comes back every morning.
+CLOSE_LABEL = "These are done"
+CLOSE_SAY = "These are done, don't bring them up again: "
+CLOSE_SAY_LIMIT = 260
+
+
+def _close_action(groups: dict[str, list[str]]) -> list[dict]:
+    """The brief's ``ask`` button over the lines it showed, or none with
+    nothing to close."""
+    said: list[str] = []
+    room = CLOSE_SAY_LIMIT
+    for text in [item for key in ("today", "open") for item in groups[key]]:
+        piece = _clip(text, 80)
+        if len(piece) > room:
+            break
+        said.append(piece)
+        room -= len(piece) + 2
+    return [{"label": CLOSE_LABEL, "does": "ask", "say": CLOSE_SAY + "; ".join(said)}] if said else []
 
 
 def _line_item(text: str, items: Collection[int]) -> tuple[str, Optional[int]]:
@@ -282,7 +319,7 @@ def look(reply: str, held: int, items: Collection[int] = ()) -> dict:
     counts = {key: len(lines) for key, lines in groups.items()}
     counts["held"] = max(0, int(held))
     summary = summary_line(reply, items)
-    return {"shape": picks.BRIEF, "line": summary, "detail": "", "actions": [],
+    return {"shape": picks.BRIEF, "line": summary, "detail": "", "actions": _close_action(groups),
             "facts": {"summary": summary, "counts": counts, **groups,
                       "today_items": named["today"], "open_items": named["open"]}}
 
@@ -310,7 +347,9 @@ def next_attempt(pulse_store: store.PulseStore, now: float, zone: Any, time_valu
 
 
 def settle(pulse_store: store.PulseStore, now: float) -> None:
-    """Stamps the cards of a delivered brief; gives up on one out of tries."""
+    """Stamps the cards of a delivered brief, and the remembered items it
+    brought up (``stamp_briefed``: the next ones pass them by); gives up on
+    one out of tries."""
     pending = pulse_store.get(PENDING)
     if not isinstance(pending, dict) or not isinstance(pending.get("item_id"), str):
         return
@@ -318,6 +357,8 @@ def settle(pulse_store: store.PulseStore, now: float) -> None:
     if any(row["state"] == store.DELIVERED for row in rows):
         ids = [value for value in pending.get("ids") or [] if isinstance(value, int) and not isinstance(value, bool)]
         pulse_store.brief_cards(ids, now, pending["item_id"])
+        pulse_store.stamp_briefed([value for value in pending.get("items") or []
+                                   if isinstance(value, int) and not isinstance(value, bool)], now)
         pulse_store.set(PENDING, None)
     elif len(rows) >= TRIES and all(row["state"] not in store.IN_FLIGHT for row in rows):
         pulse_store.set(PENDING, None)  # the cards stay held for tomorrow's

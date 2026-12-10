@@ -852,12 +852,17 @@ PUT_AWAY = "put away"
 
 
 def remembered_items(pulse_store: store.PulseStore, now: float, leave_out: Collection[int] = (), *,
-                     skip_kinds: Collection[str] = ()) -> tuple[list[dict], list[tuple[dict, str]]]:
+                     skip_kinds: Collection[str] = (), briefed_after: Optional[float] = None,
+                     due_until: Optional[float] = None) -> tuple[list[dict], list[tuple[dict, str]]]:
     """Pulse memory's open items, dated ones soonest first, then by kind
     and how recently they came up, none of ``leave_out`` (the brief's, on
     cards already) or of ``skip_kinds`` (the brief's UNDONE_KINDS); and the
     ones resting, with why: rated "no" (RATED), or swiped away with Not now
-    and resting still (PUT_AWAY), until the user brings one up again."""
+    and resting still (PUT_AWAY), until the user brings one up again.
+    ``briefed_after``: a brief's, leaving out the ones a brief already
+    brought up since then (``items.briefed_at``), so it doesn't say the same
+    lines every morning: except a dated one due by ``due_until``, which comes
+    in on its day whatever its last brief."""
     rated = rated_not_useful(pulse_store)
     # Swiped away lately: it rests a while, like a "no" that wears off.
     put_away = pulse_store.resting_items(now, DISMISS_REST_S)
@@ -870,12 +875,20 @@ def remembered_items(pulse_store: store.PulseStore, now: float, leave_out: Colle
                else PUT_AWAY if item["mentioned_at"] <= put_away.get(item["id"], -1.0) else "")
         if why:
             resting.append((item, why))
-        elif item["id"] not in leave_out:
+        elif item["id"] not in leave_out and not (briefed_after is not None
+                                                  and float(item.get("briefed_at") or 0.0) >= briefed_after
+                                                  and not due_by(item, due_until)):
             items.append(item)
     order = {kind: n for n, kind in enumerate(KIND_ORDER)}
     items.sort(key=lambda item: (item["due_at"] is None, item["due_at"] or 0.0,
                                  order.get(item["kind"], len(order)), -item["mentioned_at"]))
     return items[:MAX_REPORT_ITEMS], resting[:MAX_REPORT_ITEMS]
+
+
+def due_by(item: dict, until: Optional[float]) -> bool:
+    """Whether a remembered item is dated and due no later than ``until``."""
+    due = item.get("due_at")
+    return (until is not None and isinstance(due, (int, float)) and not isinstance(due, bool) and due <= until)
 
 
 def remembered(pulse_store: store.PulseStore, zone: tzinfo, now: float) -> str:
