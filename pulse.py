@@ -1441,7 +1441,9 @@ def _maybe_brief(pulse_store: store.PulseStore, home: Path, now: float) -> bool:
     listed: list[int] = []
     context = brief.context(home, pulse_store, cards, home_chat_id=chat.chat_id, now=now, zone=zone,
                             listed_out=listed)
-    pulse_store.set(brief.PENDING, {"item_id": item_id, "ids": [card["id"] for card in cards]})
+    # What it brought up, for the stamp a delivered brief leaves on them.
+    pulse_store.set(brief.PENDING, {"item_id": item_id, "ids": [card["id"] for card in cards],
+                                    "items": listed})
     pulse_store.set(brief.ITEMS, {"item_id": item_id, "ids": listed})
     delivery.submit(pulse_store, _sender(pulse_store), kind=BRIEF,
                     chat_id=chat.chat_id, text=brief.text_for(context, report.note(pulse_store)), item_id=item_id,
