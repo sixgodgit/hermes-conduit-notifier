@@ -107,7 +107,8 @@ def line(card: dict) -> str:
 
 
 def context(home: Path, pulse_store: store.PulseStore, cards: list[dict], *, home_chat_id: str, now: float,
-            zone: Any, listed_out: Optional[list[int]] = None) -> str:
+            zone: Any, listed_out: Optional[list[int]] = None,
+            taken: Optional[list[int]] = None) -> str:
     """What the brief reads, every section that has something in it: the
     time, the phone's calendar and reminders, what Pulse memory keeps open
     and what happened since on the same subject, what the phone's
@@ -147,6 +148,8 @@ def context(home: Path, pulse_store: store.PulseStore, cards: list[dict], *, hom
         later = report.later_lines(home, shown, home_chat_id=home_chat_id, zone=zone) if shown else ""
         if listed_out is not None:
             listed_out.extend(item["id"] for item in shown)
+        if taken is not None:  # the older spelling of listed_out (brief settle)
+            taken.extend(item["id"] for item in shown)
         related = places.today_related(pulse_store, home, zone, now, leave_out=left_out)
 
     def on_phone_cards(what: str, entries: list[dict]) -> set[int]:
